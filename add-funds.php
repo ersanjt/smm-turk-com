@@ -52,12 +52,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_tx']) && csrf_
             [$depositId, $user['id']]
         );
         if ($tx) {
-            $hash = substr($txId, 0, 100);
-            $dup = $db->fetch(
-                "SELECT id FROM transactions WHERE type = 'deposit' AND reference = ? AND id != ? LIMIT 1",
-                [$hash, $tx['id']]
-            );
-            if ($dup) {
+            $hash = DepositManager::normalizeTxHash($txId);
+            if (!DepositManager::isPlausibleTxHash($hash)) {
+                flash('error', 'Paste the transaction hash only. A link or another id is not accepted.');
+                redirect(url('add-funds.php'));
+            }
+            $dupId = (new DepositManager())->duplicateDepositId($hash, (int) $tx['id']);
+            if ($dupId > 0) {
                 flash('error', 'This transaction ID was already used. Contact support if you were not credited.');
                 redirect(url('add-funds.php'));
             }

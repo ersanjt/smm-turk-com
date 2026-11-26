@@ -294,7 +294,7 @@ $tabs = [
               <input type="hidden" name="check_id" value="<?= (int) $t['id'] ?>">
               <button type="submit" class="btn" style="padding:6px 12px;font-size:12px;background:var(--border);"><?= h(__('dep_check')) ?></button>
             </form>
-            <form method="POST">
+            <form method="POST" onsubmit="return confirm(<?= htmlspecialchars(json_encode($depositFill('dep_approve_confirm', ['amount' => $amountLabel]), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), ENT_NOQUOTES) ?>);">
               <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
               <input type="hidden" name="return_view" value="<?= h($view) ?>">
               <input type="hidden" name="approve_id" value="<?= (int) $t['id'] ?>">

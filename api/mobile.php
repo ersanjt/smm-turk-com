@@ -566,7 +566,15 @@ switch ($action) {
         if (!$tx) {
             mobile_out(['success' => false, 'error' => 'Pending deposit not found.'], 404);
         }
-        $db->execute("UPDATE transactions SET reference = ? WHERE id = ?", [substr($txId, 0, 100), $tx['id']]);
+        $hash = DepositManager::normalizeTxHash($txId);
+        if (!DepositManager::isPlausibleTxHash($hash)) {
+            mobile_out(['success' => false, 'error' => 'Paste the transaction hash only. A link or another id is not accepted.'], 400);
+        }
+        $dupId = (new DepositManager())->duplicateDepositId($hash, (int) $tx['id']);
+        if ($dupId > 0) {
+            mobile_out(['success' => false, 'error' => 'This transaction ID was already used. Contact support if you were not credited.'], 409);
+        }
+        $db->execute("UPDATE transactions SET reference = ? WHERE id = ?", [$hash, $tx['id']]);
         $fullTx = $db->fetch(
             "SELECT id, user_id, amount, description, reference, status, created_at FROM transactions WHERE id = ?",
             [$tx['id']]

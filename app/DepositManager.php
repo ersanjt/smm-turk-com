@@ -11,6 +11,122 @@ class DepositManager {
         $this->mail = new Mail();
     }
 
+    /** Canonical TxHash. Hex hashes are lowercased; Solana signatures keep their case. */
+    public static function normalizeTxHash(string $raw): string
+    {
+        $hash = preg_replace('/\s+/', '', trim($raw)) ?? '';
+        if (strlen($hash) > 100) {
+            $hash = substr($hash, 0, 100);
+        }
+        if (preg_match('/^(0x)?[a-fA-F0-9]{64}$/', $hash)) {
+            return strtolower($hash);
+        }
+        return $hash;
+    }
+
+    public static function isPlausibleTxHash(string $hash): bool
+    {
+        if (preg_match('/^(0x)?[a-f0-9]{64}$/', $hash)) {
+            return true;
+        }
+        return (bool) preg_match('/^[1-9A-HJ-NP-Za-km-z]{64,100}$/', $hash);
+    }
+
+    public static function isGatewayReference(string $reference): bool
+    {
+        return (bool) preg_match('/^(hk|cc|bp|zp|spg):/i', trim($reference));
+    }
+
+    /** Stored key for the unique deposit hash. Empty when there is nothing to lock. */
+    public static function txKey(string $reference): string
+    {
+        $reference = trim($reference);
+        if ($reference === '') {
+            return '';
+        }
+        if (self::isGatewayReference($reference)) {
+            return substr($reference, 0, 100);
+        }
+        return self::normalizeTxHash($reference);
+    }
+
+    /** Another deposit row already holds this hash. Returns that row id, or 0. */
+    public function duplicateDepositId(string $reference, int $exceptId): int
+    {
+        $key = self::txKey($reference);
+        if ($key === '') {
+            return 0;
+        }
+        if ($this->hasTxKeyColumn()) {
+            $row = $this->db->fetch(
+                "SELECT id FROM transactions WHERE type = 'deposit' AND id != ? AND tx_key = ? LIMIT 1",
+                [$exceptId, $key]
+            );
+            if ($row) {
+                return (int) $row['id'];
+            }
+        }
+        if (self::isGatewayReference($reference) || !preg_match('/^(0x)?[a-f0-9]{64}$/', $key)) {
+            $row = $this->db->fetch(
+                "SELECT id FROM transactions WHERE type = 'deposit' AND id != ? AND TRIM(reference) = ? LIMIT 1",
+                [$exceptId, $key]
+            );
+        } else {
+            $row = $this->db->fetch(
+                "SELECT id FROM transactions
+                 WHERE type = 'deposit' AND id != ?
+                   AND LOWER(REPLACE(TRIM(reference), ' ', '')) = ?
+                 LIMIT 1",
+                [$exceptId, $key]
+            );
+        }
+        return $row ? (int) $row['id'] : 0;
+    }
+
+    private function hasTxKeyColumn(): bool
+    {
+        static $has = null;
+        if ($has !== null) {
+            return $has;
+        }
+        try {
+            $row = $this->db->fetch(
+                "SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'transactions' AND COLUMN_NAME = 'tx_key'"
+            );
+            $has = ((int) ($row['n'] ?? 0)) > 0;
+        } catch (Throwable $e) {
+            $has = false;
+        }
+        return $has;
+    }
+
+    /**
+     * Manual crypto credits require a confirmed on-chain payment to the site wallet.
+     * Gateway references are verified by their own callback before they reach here.
+     * @return string|null Error to show the admin, or null when the chain confirms the payment.
+     */
+    private function chainCreditError(array $tx): ?string
+    {
+        $catalog = DepositAutoConfirm::buildWalletCatalog($this->db);
+        $coinKey = DepositAutoConfirm::parseCoinKey((string) ($tx['description'] ?? ''), $catalog);
+        $wallet = $coinKey ? trim((string) ($this->db->getSetting($coinKey) ?? '')) : '';
+        if ($coinKey === null || $wallet === '') {
+            return 'Balance was not credited. This payment method cannot be confirmed on-chain.';
+        }
+        $verify = (new CryptoVerifier())->verify(
+            $coinKey,
+            self::normalizeTxHash((string) ($tx['reference'] ?? '')),
+            $wallet,
+            (float) ($tx['amount'] ?? 0)
+        );
+        if (!empty($verify['ok'])) {
+            return null;
+        }
+        $detail = trim((string) ($verify['message'] ?? ''));
+        return 'On-chain check failed. Balance was not credited.' . ($detail !== '' ? ' ' . $detail : '');
+    }
+
     /** Approve a pending crypto deposit transaction. */
     public function approvePendingDeposit(int $transactionId): array {
         return $this->approveDeposit($transactionId, false);
@@ -190,11 +306,23 @@ class DepositManager {
             return ['success' => false, 'error' => 'Deposit not found or already processed.'];
         }
 
-        if (trim((string) ($tx['reference'] ?? '')) === '') {
+        $reference = trim((string) ($tx['reference'] ?? ''));
+        if ($reference === '') {
             return [
                 'success' => false,
                 'error' => 'No TxHash on this deposit. The user started checkout but did not submit a payment. Reject it, or add balance from Users only after the funds are in your wallet.',
             ];
+        }
+
+        if (!self::isGatewayReference($reference)) {
+            $dupId = $this->duplicateDepositId($reference, $transactionId);
+            if ($dupId > 0) {
+                return ['success' => false, 'error' => 'This TxHash is already used on deposit #' . $dupId . '.'];
+            }
+            $chainError = $this->chainCreditError($tx);
+            if ($chainError !== null) {
+                return ['success' => false, 'error' => $chainError];
+            }
         }
 
         return $this->creditUser(
@@ -217,9 +345,10 @@ class DepositManager {
 
         $this->db->beginTransaction();
         try {
+            $txKey = '';
             if ($existingTransactionId) {
                 $tx = $this->db->fetch(
-                    "SELECT id, user_id, amount, status FROM transactions WHERE id = ? AND type = 'deposit' FOR UPDATE",
+                    "SELECT id, user_id, amount, status, reference FROM transactions WHERE id = ? AND type = 'deposit' FOR UPDATE",
                     [$existingTransactionId]
                 );
                 $txStatus = (string) ($tx['status'] ?? '');
@@ -228,6 +357,14 @@ class DepositManager {
                     return ['success' => false, 'error' => 'Deposit not found or already processed.'];
                 }
                 $amount = (float) $tx['amount'];
+                $txKey = self::txKey((string) ($tx['reference'] ?? ''));
+                if ($txKey !== '') {
+                    $dupId = $this->duplicateDepositId((string) ($tx['reference'] ?? ''), (int) $existingTransactionId);
+                    if ($dupId > 0) {
+                        $this->db->rollBack();
+                        return ['success' => false, 'error' => 'This TxHash is already used on deposit #' . $dupId . '.'];
+                    }
+                }
             }
 
             $user = $this->db->fetch(
@@ -245,10 +382,26 @@ class DepositManager {
             $this->db->execute("UPDATE users SET balance = balance + ? WHERE id = ?", [$amount, $userId]);
 
             if ($existingTransactionId) {
-                $updated = $this->db->execute(
-                    "UPDATE transactions SET status = 'completed', balance_after = ? WHERE id = ? AND status IN ('pending', 'failed')",
-                    [$balanceAfter, $existingTransactionId]
-                );
+                $setKey = $txKey !== '' && $this->hasTxKeyColumn();
+                try {
+                    $updated = $setKey
+                        ? $this->db->execute(
+                            "UPDATE transactions SET status = 'completed', balance_after = ?, tx_key = ? WHERE id = ? AND status IN ('pending', 'failed')",
+                            [$balanceAfter, $txKey, $existingTransactionId]
+                        )
+                        : $this->db->execute(
+                            "UPDATE transactions SET status = 'completed', balance_after = ? WHERE id = ? AND status IN ('pending', 'failed')",
+                            [$balanceAfter, $existingTransactionId]
+                        );
+                } catch (Throwable $e) {
+                    $this->db->rollBack();
+                    $message = $e->getMessage();
+                    if (str_contains($message, '1062') || str_contains($message, 'Duplicate')) {
+                        return ['success' => false, 'error' => 'This TxHash is already used on another deposit.'];
+                    }
+                    Logger::log("Deposit credit failed user#{$userId}: " . $message, 'deposits');
+                    return ['success' => false, 'error' => 'Failed to credit balance. Please try again.'];
+                }
                 if ($updated === 0) {
                     $this->db->rollBack();
                     return ['success' => false, 'error' => 'Deposit already processed.'];

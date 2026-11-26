@@ -265,6 +265,44 @@ foreach ($analyze as $table) {
     }
 }
 
+echo "\n--- Deposit tx keys ---\n";
+db_add_column($pdo, 'transactions', 'tx_key', 'VARCHAR(100) NULL DEFAULT NULL');
+require_once __DIR__ . '/app/DepositManager.php';
+try {
+    $taken = [];
+    foreach ($pdo->query("SELECT tx_key FROM transactions WHERE tx_key IS NOT NULL AND tx_key <> ''") as $existing) {
+        $taken[(string) $existing['tx_key']] = true;
+    }
+    $upd = $pdo->prepare(
+        "UPDATE transactions SET tx_key = ? WHERE id = ? AND (tx_key IS NULL OR tx_key = '')"
+    );
+    $filled = 0;
+    $skipped = 0;
+    $rows = $pdo->query(
+        "SELECT id, reference FROM transactions
+         WHERE type = 'deposit' AND reference IS NOT NULL AND TRIM(reference) <> ''
+           AND (tx_key IS NULL OR tx_key = '')"
+    );
+    foreach ($rows as $row) {
+        $key = DepositManager::txKey((string) ($row['reference'] ?? ''));
+        if ($key === '' || isset($taken[$key])) {
+            $skipped++;
+            continue;
+        }
+        $upd->execute([$key, (int) $row['id']]);
+        $taken[$key] = true;
+        $filled++;
+    }
+    db_ok("deposit tx_key backfill filled={$filled} skipped={$skipped}");
+} catch (Throwable $e) {
+    db_skip('deposit tx_key backfill');
+}
+db_exec(
+    $pdo,
+    'CREATE UNIQUE INDEX uniq_transactions_tx_key ON transactions (tx_key)',
+    'index uniq_transactions_tx_key'
+);
+
 echo "\n=== Migration complete ===\n";
 
 require_once __DIR__ . '/app/DepositCampaign.php';

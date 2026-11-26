@@ -144,6 +144,13 @@ class Lang {
     private static function load(string $code): void {
         $file = dirname(__DIR__) . '/lang/' . $code . '.php';
         self::$strings = is_file($file) ? (require $file) : (require dirname(__DIR__) . '/lang/' . self::PRIMARY . '.php');
+        $extraFile = dirname(__DIR__) . '/lang/deposit-admin.php';
+        if (is_file($extraFile)) {
+            $extra = require $extraFile;
+            if (isset($extra[$code]) && is_array($extra[$code])) {
+                self::$strings = array_merge(self::$strings, $extra[$code]);
+            }
+        }
     }
 
     public static function get(string $key): string {
