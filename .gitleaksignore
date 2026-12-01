@@ -1,0 +1,17 @@
+
+# Reviewed: app/DepositCampaign.php:8 is a database setting / wallet type identifier, not a credential.
+63a1962e3ddb22a83f5dee10ac74500b5f71c0c3:app/DepositCampaign.php:generic-api-key:8
+# Reviewed: app/PaymentRegistry.php:137 is a database setting / wallet type identifier, not a credential.
+91fea9f9d76f7bfb33f35e273aa4d9a6ae1868eb:app/PaymentRegistry.php:generic-api-key:137
+# Reviewed: app/PaymentRegistry.php:249 is a database setting / wallet type identifier, not a credential.
+91fea9f9d76f7bfb33f35e273aa4d9a6ae1868eb:app/PaymentRegistry.php:generic-api-key:249
+# Reviewed: app/PaymentRegistry.php:218 is a database setting / wallet type identifier, not a credential.
+91fea9f9d76f7bfb33f35e273aa4d9a6ae1868eb:app/PaymentRegistry.php:generic-api-key:218
+# Reviewed: app/PaymentRegistry.php:137 is a database setting / wallet type identifier, not a credential.
+777acb7d1cfdb9cdf021371b4e450af717baef19:app/PaymentRegistry.php:generic-api-key:137
+# Reviewed: app/PaymentRegistry.php:218 is a database setting / wallet type identifier, not a credential.
+777acb7d1cfdb9cdf021371b4e450af717baef19:app/PaymentRegistry.php:generic-api-key:218
+# Reviewed: app/PaymentRegistry.php:249 is a database setting / wallet type identifier, not a credential.
+777acb7d1cfdb9cdf021371b4e450af717baef19:app/PaymentRegistry.php:generic-api-key:249
+# Reviewed: add-funds.php:52 is a database setting / wallet type identifier, not a credential.
+2b5560ad7a46cecef5f5061b3b4525fce91e5350:add-funds.php:generic-api-key:52
