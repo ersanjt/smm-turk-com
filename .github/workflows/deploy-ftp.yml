@@ -14,7 +14,7 @@ on:
 
 jobs:
   deploy:
-    if: ${{ secrets.FTP_PASSWORD != '' }}
+    if: needs.engineering-preflight.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,3 +33,16 @@ jobs:
             **/deploy-secret.txt
             **/uploads/**
             **/tmp/**
+        if: env.HAS_FTP_PASSWORD == 'true'
+    needs:
+      - engineering-preflight
+    env:
+      HAS_FTP_PASSWORD: ${{ secrets.FTP_PASSWORD != '' }}
+  engineering-preflight:
+    name: Pre-deployment engineering checks
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.ref == 'refs/heads/main') && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success'))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/engineering-gates.yml
+    with:
+      ref: ${{ github.event.workflow_run.head_sha || github.sha }}
